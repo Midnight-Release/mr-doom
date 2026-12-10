@@ -1,74 +1,35 @@
-# Wasm Doom
+# MR Doom
 
-This is a [Chocolate Doom][1] WebAssembly port with WebSockets [support][4].
+Doom in a web page, with touch controls for phones. The MR Chat app opens it from the arcade machine in its chat rooms,
+and it works in any browser too.
 
-## Requirements
+- **Engine:** [Chocolate Doom](https://github.com/chocolate-doom/chocolate-doom) compiled to WebAssembly, from
+  Cloudflare's [doom-wasm](https://github.com/cloudflare/doom-wasm). GPL-2.0, see [COPYING.md](COPYING.md). This
+  repository is the complete source of what's published.
+- **Game:** [Freedoom: Phase 1](https://freedoom.github.io/) (BSD license), downloaded when the site is built. No id
+  Software game data is used or included.
 
-You need to install Emscripten and a few other tools first:
+## Playing
 
-```
-brew install emscripten
-brew install automake
-brew install sdl2 sdl2_mixer sdl2_net
-```
+The left stick walks and turns. FIRE shoots, OPEN opens doors and flips switches, GUN changes weapon, and holding SIDE
+makes the stick sidestep. MENU, ENTER, MAP and YES are along the top. On a computer, use the arrow keys, Ctrl to fire,
+Space to open, Alt to sidestep, `]` and `[` to change weapon and Esc for the menu.
 
-## Compiling
+## Changes from doom-wasm
 
-There are two scripts to facilitate compiling Wasm Doom:
+- `src/index.html`: a new page with touch controls and a loading screen. It sends `loading:<n>`, `ready`, `started`
+  and `quit` to a React Native web view when it's in one.
+- `configure.ac`: no SAFE_HEAP, stack checks or source maps, so it runs well on phones.
+- `src/default.cfg`, `src/extra.cfg`: arrow-key layout (WASD clashes with the menu's letter shortcuts), always run, no
+  mouse, and keys for the next and previous weapon.
+- `.github/workflows/pages.yml`: builds with Emscripten 2.0.20, adds Freedoom, and publishes to GitHub Pages.
 
-```
-./scripts/clean.sh
-./scripts/build.sh
-```
+## Building
 
-## Running
-
-Copy the shareware version of [doom1.wad][3] to [./src][9] (make sure it has the name doom1.wad)
-
-Then:
-
-```
-cd src
-python -m SimpleHTTPServer
-```
-
-Then open your browser and point it to http://0.0.0.0:8000/
-
-Doom should start (local mode, no network). Check [doom-workers][8] if you want to run multiplayer locally.
-
-Inspect [src/index.html][6] for startup details.
-
-Check our live multiplayer [demo][5] and [blog post][7].
-
-## stdout procotol
-
-To show important messages coming from the game while it's running we send the following formatted stdout messages, which can be parsed in the web page running the wasm:
-
-```
-doom: 1, failed to connect to websockets server
-doom: 2, connected to %s
-doom: 3, we're out of client addresses
-doom: 4, ws error(eventType=%d, userData=%d)
-doom: 5, ws close(eventType=%d, wasClean=%d, code=%d, reason=%s, userData=%d)
-doom: 6, failed to send ws packet, reconnecting
-doom: 7, failed to connect to %s
-doom: 8, uid is %d
-doom: 9, disconnected from server
-doom: 10, game started
-doom: 11, entering fullscreen
-doom: 12, client '%s' timed out and disconnected
-```
+Push to `main`; the workflow builds and publishes. To build by hand you need Emscripten 2.0.20, autoconf, automake and
+pkg-config, then run `scripts/build.sh` and put `freedoom1.wad` in `src/`.
 
 ## License
 
-Chocolate Doom and this port are distributed under the GNU GPL. See the COPYING file for more information.
-
-[1]: https://github.com/chocolate-doom/chocolate-doom
-[2]: https://emscripten.org/
-[3]: https://doomwiki.org/wiki/DOOM1.WAD
-[4]: src/net_websockets.c
-[5]: https://silentspacemarine.com
-[6]: src/index.html
-[7]: https://blog.cloudflare.com/doom-multiplayer-workers
-[8]: https://github.com/cloudflare/doom-workers
-[9]: src
+Chocolate Doom and this port are distributed under the GNU GPL, version 2. Freedoom is distributed under its own
+BSD-style license, published alongside the game as `FREEDOOM-LICENSE.txt`.

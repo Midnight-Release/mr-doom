@@ -1,0 +1,58 @@
+# Builds Chocolate Doom to WebAssembly and publishes it with Freedoom to GitHub Pages.
+name: Build and publish
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  FREEDOOM_VERSION: "0.13.0"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # doom-wasm needs an older Emscripten (it uses EXTRA_EXPORTED_RUNTIME_METHODS).
+    container: emscripten/emsdk:2.0.20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: apt-get update && apt-get install -y --no-install-recommends autoconf automake libtool pkg-config unzip curl
+      - name: Build
+        run: bash scripts/build.sh
+      - name: Get Freedoom
+        run: |
+          curl -fsSL -o freedoom.zip "https://github.com/freedoom/freedoom/releases/download/v${FREEDOOM_VERSION}/freedoom-${FREEDOOM_VERSION}.zip"
+          unzip -j freedoom.zip "*/freedoom1.wad" "*/COPYING*" -d freedoom
+          ls freedoom
+      - name: Put the site together
+        run: |
+          mkdir -p site
+          cp src/index.html src/websockets-doom.js src/websockets-doom.wasm src/default.cfg src/extra.cfg site/
+          cp freedoom/freedoom1.wad site/
+          cp freedoom/COPYING* site/FREEDOOM-LICENSE.txt
+          cp COPYING.md site/LICENSE.md
+          touch site/.nojekyll
+          ls -la site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

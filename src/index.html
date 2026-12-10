@@ -1,106 +1,260 @@
 <!DOCTYPE html>
-<html lang="en-us">
-    <head>
-        <title>Websockets Doom</title>
-        <link rel="shortcut icon" href="favicon.ico" type="image/x-icon" />
-        <style>
-            @font-face {
-                font-family: "VT323";
-                font-style: normal;
-                font-weight: 400;
-                src: url(https://fonts.gstatic.com/s/vt323/v12/pxiKyp0ihIEF2isfFJXUdVNF.woff2) format("woff2");
-                unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-            }
+<!--
+  MR Doom: Chocolate Doom (WebAssembly, from cloudflare/doom-wasm) playing Freedoom, with touch controls for phones.
+  The MR Chat app opens this page in a web view from the arcade machine in its chat rooms. It also works on its own
+  in a phone or desktop browser (a keyboard works too: arrows, Ctrl fires, Space opens doors, Esc for the menu).
 
-            * {
-                box-sizing: border-box;
-            }
+  Messages to the app (window.ReactNativeWebView.postMessage): "loading:<0-100>", "ready", "started", "quit".
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>MR Doom</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+    <style>
+      * { box-sizing: border-box; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+      html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: none; overscroll-behavior: none; }
+      body { display: flex; flex-direction: column; font-family: ui-monospace, Menlo, Consolas, monospace; color: #ddd; }
+      #screen { position: relative; width: 100%; flex: none; }
+      /* The canvas must have no border or padding. */
+      canvas { display: block; width: 100%; aspect-ratio: 4 / 3; background: #000; image-rendering: pixelated; }
+      #cover { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: #000; text-align: center; padding: 16px; }
+      #cover h1 { margin: 0; font-size: 30px; letter-spacing: 4px; color: #e0392b; text-shadow: 3px 3px 0 #5a0d06; }
+      #cover p { margin: 0; font-size: 14px; color: #aaa; }
+      #bar { width: 70%; height: 10px; border: 2px solid #666; }
+      #bar div { height: 100%; width: 0; background: #e0392b; }
+      #play { display: none; padding: 12px 28px; font: inherit; font-size: 20px; font-weight: 700; color: #fff; background: #b3261a; border: 3px solid #5a0d06; border-radius: 6px; }
 
-            html {
-                font-family: "VT323", monospace;
-                font-size: 12px;
-            }
+      /* Touch controls, below the game. */
+      #pad { flex: 1; position: relative; min-height: 220px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto 1fr; gap: 10px; background: linear-gradient(#1a1a1a, #0b0b0b); }
+      #top { grid-column: 1 / 3; display: flex; gap: 8px; justify-content: center; }
+      .key { display: flex; align-items: center; justify-content: center; border-radius: 10px; font-weight: 700; color: #eee; background: #2c2c2c; border: 2px solid #4a4a4a; box-shadow: 0 3px 0 #000; }
+      .key.down { background: #5a5a5a; transform: translateY(2px); box-shadow: 0 1px 0 #000; }
+      .small { padding: 8px 12px; font-size: 13px; min-width: 62px; }
+      #stick { position: relative; justify-self: start; align-self: center; width: min(42vw, 170px); aspect-ratio: 1; border-radius: 50%; background: radial-gradient(#2a2a2a, #151515); border: 2px solid #444; }
+      #stick .arrow { position: absolute; color: #666; font-size: 16px; }
+      #knob { position: absolute; left: 50%; top: 50%; width: 42%; aspect-ratio: 1; margin: -21% 0 0 -21%; border-radius: 50%; background: #555; border: 2px solid #777; pointer-events: none; }
+      #buttons { position: relative; justify-self: end; align-self: center; width: min(44vw, 180px); aspect-ratio: 1; }
+      #fire { position: absolute; right: 0; bottom: 8%; width: 56%; aspect-ratio: 1; border-radius: 50%; background: #8e1d13; border-color: #c43a2c; font-size: 18px; }
+      #fire.down { background: #c43a2c; }
+      #use { position: absolute; left: 0; top: 4%; width: 42%; aspect-ratio: 1; border-radius: 50%; font-size: 14px; }
+      #weapon { position: absolute; left: 2%; bottom: 0; width: 36%; aspect-ratio: 1; border-radius: 50%; font-size: 12px; }
+      #strafe { position: absolute; right: 4%; top: 0; width: 34%; aspect-ratio: 1; border-radius: 50%; font-size: 11px; }
+    </style>
+  </head>
+  <body>
+    <div id="screen">
+      <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
+      <div id="cover">
+        <h1>MR DOOM</h1>
+        <p id="status">Loading…</p>
+        <div id="bar"><div></div></div>
+        <button id="play">▶ PLAY</button>
+        <p style="font-size: 11px; color: #666">Freedoom · Chocolate Doom · GPL</p>
+      </div>
+    </div>
 
-            body {
-                background-color: #111;
-                margin: 0;
-                padding: 2ch;
-                /* vietnamese */
-            }
+    <div id="pad">
+      <div id="top">
+        <div class="key small" data-key="esc">MENU</div>
+        <div class="key small" data-key="enter">ENTER</div>
+        <div class="key small" data-key="tab">MAP</div>
+        <div class="key small" data-key="y">YES</div>
+      </div>
+      <div id="stick" aria-label="Move and turn">
+        <span class="arrow" style="left: 50%; top: 4px; transform: translateX(-50%)">▲</span>
+        <span class="arrow" style="left: 50%; bottom: 4px; transform: translateX(-50%)">▼</span>
+        <span class="arrow" style="left: 6px; top: 50%; transform: translateY(-50%)">◀</span>
+        <span class="arrow" style="right: 6px; top: 50%; transform: translateY(-50%)">▶</span>
+        <div id="knob"></div>
+      </div>
+      <div id="buttons">
+        <div class="key" id="fire" data-key="fire">FIRE</div>
+        <div class="key" id="use" data-key="use">OPEN</div>
+        <div class="key" id="weapon" data-key="next">GUN</div>
+        <div class="key" id="strafe" data-key="strafe">SIDE</div>
+      </div>
+    </div>
 
-            #container {
-                max-width: 930px;
-                margin: auto;
-            }
+    <script>
+      "use strict";
+      var app = window.ReactNativeWebView;
+      function tell(message) {
+        if (app) app.postMessage(message);
+      }
 
-            .frame {
-                padding-right: 0;
-                margin-left: auto;
-                margin-right: auto;
-                display: block;
-            }
+      // Keys as the browser reports them. SDL reads keyCode, so synthetic events carry it explicitly.
+      var KEYS = {
+        up: [38, "ArrowUp", "ArrowUp"],
+        down: [40, "ArrowDown", "ArrowDown"],
+        left: [37, "ArrowLeft", "ArrowLeft"],
+        right: [39, "ArrowRight", "ArrowRight"],
+        fire: [17, "ControlLeft", "Control"],
+        use: [32, "Space", " "],
+        strafe: [18, "AltLeft", "Alt"],
+        esc: [27, "Escape", "Escape"],
+        enter: [13, "Enter", "Enter"],
+        tab: [9, "Tab", "Tab"],
+        y: [89, "KeyY", "y"],
+        next: [221, "BracketRight", "]"],
+      };
+      var held = {};
+      function press(name, down) {
+        if (!!held[name] === down) return;
+        held[name] = down;
+        var k = KEYS[name];
+        var ev = new KeyboardEvent(down ? "keydown" : "keyup", { key: k[2], code: k[1], bubbles: true, cancelable: true });
+        Object.defineProperty(ev, "keyCode", { get: function () { return k[0]; } });
+        Object.defineProperty(ev, "which", { get: function () { return k[0]; } });
+        window.dispatchEvent(ev);
+      }
 
-            /* the canvas *must not* have any border or padding, or mouse coords will be wrong */
-            canvas.frame {
-                background-color: black;
-                width: 800px;
-                height: 600px;
-            }
-        </style>
-        <meta name="viewport" content="width=device-width,initial-scale=1" />
-    </head>
-    <body>
-        <div id="container" class="noselect">
-            <canvas class="frame" id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
-        </div>
-        <script>
-            var commonArgs = ["-iwad", "doom1.wad", "-window", "-nogui", "-nomusic", "-config", "default.cfg", "-servername", "doomflare"];
+      // iOS only lets sound start from a real touch, so every touch nudges the game's audio awake.
+      function wakeAudio() {
+        var sdl = Module.SDL2 || window.SDL2;
+        var ctx = sdl && sdl.audioContext;
+        if (ctx && ctx.state !== "running") ctx.resume();
+      }
 
-            var Module = {
-                onRuntimeInitialized: () => {
-                    callMain(commonArgs);
-                },
-                noInitialRun: true,
-                preRun: () => {
-                    Module.FS.createPreloadedFile("", "doom1.wad", "doom1.wad", true, true);
-                    Module.FS.createPreloadedFile("", "default.cfg", "default.cfg", true, true);
-                },
-                printErr: function (text) {
-                    if (arguments.length > 1) text = Array.prototype.slice.call(arguments).join(" ");
-                    console.error(text);
-                },
-                canvas: (function () {
-                    var canvas = document.getElementById("canvas");
-                    canvas.addEventListener(
-                        "webglcontextlost",
-                        function (e) {
-                            alert("WebGL context lost. You will need to reload the page.");
-                            e.preventDefault();
-                        },
-                        false
-                    );
-                    return canvas;
-                })(),
-                print: function (text) {
-                    console.log(text);
-                },
-                setStatus: function (text) {
-                    console.log(text);
-                },
-                totalDependencies: 0,
-                monitorRunDependencies: function (left) {
-                    this.totalDependencies = Math.max(this.totalDependencies, left);
-                    Module.setStatus(left ? "Preparing... (" + (this.totalDependencies - left) + "/" + this.totalDependencies + ")" : "All downloads complete.");
-                },
-            };
+      // Buttons: held while a finger is on them. Each finger is tracked, so you can run and shoot at once.
+      Array.prototype.forEach.call(document.querySelectorAll("[data-key]"), function (el) {
+        var fingers = {};
+        function update() {
+          var down = Object.keys(fingers).length > 0;
+          el.classList.toggle("down", down);
+          press(el.getAttribute("data-key"), down);
+        }
+        el.addEventListener("touchstart", function (e) {
+          e.preventDefault();
+          for (var i = 0; i < e.changedTouches.length; i++) fingers[e.changedTouches[i].identifier] = true;
+          update();
+        });
+        function lift(e) {
+          e.preventDefault();
+          wakeAudio();
+          for (var i = 0; i < e.changedTouches.length; i++) delete fingers[e.changedTouches[i].identifier];
+          update();
+        }
+        el.addEventListener("touchend", lift);
+        el.addEventListener("touchcancel", lift);
+        // A mouse, for trying it on a computer.
+        el.addEventListener("mousedown", function () { fingers.mouse = true; update(); });
+        el.addEventListener("mouseup", function () { delete fingers.mouse; wakeAudio(); update(); });
+        el.addEventListener("mouseleave", function () { delete fingers.mouse; update(); });
+      });
 
-            window.onerror = function (event) {
-                Module.setStatus("Exception thrown, see JavaScript console");
-                Module.setStatus = function (text) {
-                    if (text) Module.printErr("[post-exception status] " + text);
-                };
-            };
-        </script>
-        <script type="text/javascript" src="websockets-doom.js"></script>
-    </body>
+      // The stick: push it up to walk, down to back up, sideways to turn. Diagonals do both.
+      (function () {
+        var stick = document.getElementById("stick");
+        var knob = document.getElementById("knob");
+        var finger = null;
+        function move(x, y) {
+          var r = stick.getBoundingClientRect();
+          var dx = (x - (r.left + r.width / 2)) / (r.width / 2);
+          var dy = (y - (r.top + r.height / 2)) / (r.height / 2);
+          var len = Math.sqrt(dx * dx + dy * dy);
+          if (len > 1) { dx /= len; dy /= len; }
+          knob.style.transform = "translate(" + dx * r.width * 0.3 + "px," + dy * r.height * 0.3 + "px)";
+          press("up", dy < -0.35);
+          press("down", dy > 0.35);
+          press("left", dx < -0.4);
+          press("right", dx > 0.4);
+        }
+        function release() {
+          finger = null;
+          knob.style.transform = "";
+          press("up", false); press("down", false); press("left", false); press("right", false);
+        }
+        function find(e) {
+          for (var i = 0; i < e.changedTouches.length; i++) if (e.changedTouches[i].identifier === finger) return e.changedTouches[i];
+          return null;
+        }
+        stick.addEventListener("touchstart", function (e) {
+          e.preventDefault();
+          if (finger !== null) return;
+          var t = e.changedTouches[0];
+          finger = t.identifier;
+          move(t.clientX, t.clientY);
+        });
+        stick.addEventListener("touchmove", function (e) {
+          e.preventDefault();
+          var t = find(e);
+          if (t) move(t.clientX, t.clientY);
+        });
+        function end(e) {
+          e.preventDefault();
+          wakeAudio();
+          if (find(e)) release();
+        }
+        stick.addEventListener("touchend", end);
+        stick.addEventListener("touchcancel", end);
+        var mouse = false;
+        stick.addEventListener("mousedown", function (e) { mouse = true; move(e.clientX, e.clientY); });
+        window.addEventListener("mousemove", function (e) { if (mouse) move(e.clientX, e.clientY); });
+        window.addEventListener("mouseup", function () { if (mouse) { mouse = false; release(); } });
+      })();
+
+      // Nothing should scroll or zoom.
+      document.addEventListener("touchmove", function (e) { e.preventDefault(); }, { passive: false });
+      document.addEventListener("gesturestart", function (e) { e.preventDefault(); });
+
+      var cover = document.getElementById("cover");
+      var status = document.getElementById("status");
+      var bar = document.querySelector("#bar div");
+      var playButton = document.getElementById("play");
+      var args = ["-iwad", "freedoom1.wad", "-window", "-nogui", "-nomusic", "-config", "default.cfg", "-extraconfig", "extra.cfg"];
+
+      function start(e) {
+        if (e) e.preventDefault();
+        if (playButton.disabled) return;
+        playButton.disabled = true;
+        cover.style.display = "none";
+        callMain(args);
+        wakeAudio();
+        tell("started");
+      }
+      playButton.addEventListener("touchend", start);
+      playButton.addEventListener("click", start);
+
+      var Module = {
+        noInitialRun: true,
+        canvas: document.getElementById("canvas"),
+        preRun: [
+          function () {
+            Module.FS.createPreloadedFile("/", "freedoom1.wad", "freedoom1.wad", true, true);
+            Module.FS.createPreloadedFile("/", "default.cfg", "default.cfg", true, true);
+            Module.FS.createPreloadedFile("/", "extra.cfg", "extra.cfg", true, true);
+          },
+        ],
+        onRuntimeInitialized: function () {
+          status.textContent = "Ready. Turn your sound up.";
+          document.getElementById("bar").style.display = "none";
+          playButton.style.display = "block";
+          tell("ready");
+        },
+        // Quitting from Doom's own menu ends the program: send the player back.
+        onExit: function () {
+          tell("quit");
+        },
+        print: function (text) { console.log(text); },
+        printErr: function (text) { console.warn(text); },
+        setStatus: function (text) {
+          // "Downloading data... (12345/67890)"
+          var m = /\((\d+)\/(\d+)\)/.exec(text || "");
+          if (m) {
+            var pct = Math.floor((100 * +m[1]) / +m[2]);
+            bar.style.width = pct + "%";
+            status.textContent = "Loading… " + pct + "%";
+            tell("loading:" + pct);
+          }
+        },
+      };
+
+      window.onerror = function () {
+        status.textContent = "Something went wrong. Close and try again.";
+        cover.style.display = "flex";
+      };
+    </script>
+    <script src="websockets-doom.js"></script>
+  </body>
 </html>
