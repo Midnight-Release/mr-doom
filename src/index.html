@@ -4,6 +4,11 @@
   The MR Chat app opens this page in a web view from the arcade machine in its chat rooms. It also works on its own
   in a phone or desktop browser (a keyboard works too: arrows, Ctrl fires, Space opens doors, Esc for the menu).
 
+  Widescreen: the game is always laid out sideways. On a screen that's taller than it is wide (a phone held upright,
+  or the app, which stays upright), the whole page is turned a quarter turn, so you turn the phone sideways to play.
+  Twin sticks, like other phone shooters: the left stick walks and strafes (all the way out runs), the right stick
+  turns (a little: slowly; all the way: fast). Dragging sideways on FIRE turns too, so you can aim while shooting.
+
   Messages to the app (window.ReactNativeWebView.postMessage): "loading:<0-100>", "ready", "started", "quit".
 -->
 <html lang="en">
@@ -15,66 +20,86 @@
     <style>
       * { box-sizing: border-box; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
       html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: none; overscroll-behavior: none; }
-      body { display: flex; flex-direction: column; font-family: ui-monospace, Menlo, Consolas, monospace; color: #ddd; }
-      #screen { position: relative; width: 100%; flex: none; }
+      body { font-family: ui-monospace, Menlo, Consolas, monospace; color: #ddd; }
+      /* The sideways playing field. layout() sizes it, and turns it when the screen is upright. */
+      #root { position: fixed; left: 0; top: 0; transform-origin: 0 0; overflow: hidden; background: #000; touch-action: none; }
+      #screen { position: absolute; top: 0; }
       /* The canvas must have no border or padding. */
-      canvas { display: block; width: 100%; aspect-ratio: 4 / 3; background: #000; image-rendering: pixelated; }
-      #cover { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: #000; text-align: center; padding: 16px; }
+      canvas { display: block; width: 100%; height: 100%; background: #000; image-rendering: pixelated; }
+      #cover { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: #000; text-align: center; padding: 12px; }
       #cover h1 { margin: 0; font-size: 30px; letter-spacing: 4px; color: #e0392b; text-shadow: 3px 3px 0 #5a0d06; }
       #cover p { margin: 0; font-size: 14px; color: #aaa; }
+      #turn { display: none; color: #e0392b !important; }
+      .upright #turn { display: block; }
       #bar { width: 70%; height: 10px; border: 2px solid #666; }
       #bar div { height: 100%; width: 0; background: #e0392b; }
       #play { display: none; padding: 12px 28px; font: inherit; font-size: 20px; font-weight: 700; color: #fff; background: #b3261a; border: 3px solid #5a0d06; border-radius: 6px; }
 
-      /* Touch controls, below the game. */
-      #pad { flex: 1; position: relative; min-height: 220px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto 1fr; gap: 10px; background: linear-gradient(#1a1a1a, #0b0b0b); }
-      #top { grid-column: 1 / 3; display: flex; gap: 8px; justify-content: center; }
-      .key { display: flex; align-items: center; justify-content: center; border-radius: 10px; font-weight: 700; color: #eee; background: #2c2c2c; border: 2px solid #4a4a4a; box-shadow: 0 3px 0 #000; }
-      .key.down { background: #5a5a5a; transform: translateY(2px); box-shadow: 0 1px 0 #000; }
-      .small { padding: 8px 12px; font-size: 13px; min-width: 62px; }
-      #stick { position: relative; justify-self: start; align-self: center; width: min(42vw, 170px); aspect-ratio: 1; border-radius: 50%; background: radial-gradient(#2a2a2a, #151515); border: 2px solid #444; }
-      #stick .arrow { position: absolute; color: #666; font-size: 16px; }
-      #knob { position: absolute; left: 50%; top: 50%; width: 42%; aspect-ratio: 1; margin: -21% 0 0 -21%; border-radius: 50%; background: #555; border: 2px solid #777; pointer-events: none; }
-      #buttons { position: relative; justify-self: end; align-self: center; width: min(44vw, 180px); aspect-ratio: 1; }
-      #fire { position: absolute; right: 0; bottom: 8%; width: 56%; aspect-ratio: 1; border-radius: 50%; background: #8e1d13; border-color: #c43a2c; font-size: 18px; }
-      #fire.down { background: #c43a2c; }
-      #use { position: absolute; left: 0; top: 4%; width: 42%; aspect-ratio: 1; border-radius: 50%; font-size: 14px; }
-      #weapon { position: absolute; left: 2%; bottom: 0; width: 36%; aspect-ratio: 1; border-radius: 50%; font-size: 12px; }
-      #strafe { position: absolute; right: 4%; top: 0; width: 34%; aspect-ratio: 1; border-radius: 50%; font-size: 11px; }
+      /* Touch controls, over the sides of the game. --s is a stick's size, --pl and --pr keep clear of the notch. */
+      .key { position: absolute; display: flex; align-items: center; justify-content: center; border-radius: 50%; font-weight: 700; color: rgba(255, 255, 255, 0.85);
+             background: rgba(44, 44, 44, 0.55); border: 2px solid rgba(110, 110, 110, 0.6); touch-action: none; }
+      .key.down { background: rgba(110, 110, 110, 0.75); }
+      .small { position: static; border-radius: 8px; padding: 6px 10px; font-size: 12px; min-width: 52px; }
+      .row { position: absolute; top: 8px; display: flex; gap: 6px; }
+      #left { left: calc(var(--pl) + 8px); }
+      #right { right: calc(var(--pr) + 8px); }
+      .stick { position: absolute; bottom: 12px; width: var(--s); height: var(--s); border-radius: 50%; background: radial-gradient(rgba(42, 42, 42, 0.55), rgba(16, 16, 16, 0.55)); border: 2px solid rgba(90, 90, 90, 0.6); touch-action: none; }
+      .stick .arrow { position: absolute; color: rgba(140, 140, 140, 0.8); font-size: 14px; pointer-events: none; }
+      .stick .label { position: absolute; left: 0; right: 0; top: -18px; text-align: center; font-size: 10px; letter-spacing: 1px; color: rgba(170, 170, 170, 0.7); pointer-events: none; }
+      .knob { position: absolute; left: 50%; top: 50%; width: 42%; height: 42%; margin: -21% 0 0 -21%; border-radius: 50%; background: rgba(90, 90, 90, 0.8); border: 2px solid rgba(140, 140, 140, 0.85); pointer-events: none; }
+      #move { left: calc(var(--pl) + 14px); }
+      #look { right: calc(var(--pr) + 14px); }
+      #fire { right: calc(var(--pr) + 14px + var(--s) * 0.19); bottom: calc(12px + var(--s) + 14px); width: calc(var(--s) * 0.62); height: calc(var(--s) * 0.62);
+              background: rgba(142, 29, 19, 0.7); border-color: rgba(196, 58, 44, 0.85); font-size: 16px; }
+      #fire.down { background: rgba(196, 58, 44, 0.85); }
+      /* Beside FIRE, above Doom's status bar. */
+      #use { right: calc(var(--pr) + 24px + var(--s) * 0.81); bottom: calc(26px + var(--s) * 1.08); width: calc(var(--s) * 0.46); height: calc(var(--s) * 0.46); font-size: 12px; }
+      #weapon { right: calc(var(--pr) + 24px + var(--s) * 0.85); bottom: calc(36px + var(--s) * 1.54); width: calc(var(--s) * 0.38); height: calc(var(--s) * 0.38); font-size: 11px; }
+      #probe { position: fixed; visibility: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
     </style>
   </head>
   <body>
-    <div id="screen">
-      <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
-      <div id="cover">
-        <h1>MR DOOM</h1>
-        <p id="status">Loading…</p>
-        <div id="bar"><div></div></div>
-        <button id="play">▶ PLAY</button>
-        <p style="font-size: 11px; color: #666">Freedoom · Chocolate Doom · GPL</p>
+    <div id="probe"></div>
+    <div id="root">
+      <div id="screen">
+        <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
+        <div id="cover">
+          <h1>MR DOOM</h1>
+          <p id="turn">↻ Turn your phone sideways</p>
+          <p id="status">Loading…</p>
+          <div id="bar"><div></div></div>
+          <button id="play">▶ PLAY</button>
+          <p style="font-size: 11px; color: #666">Freedoom · Chocolate Doom · GPL</p>
+        </div>
       </div>
-    </div>
 
-    <div id="pad">
-      <div id="top">
+      <div class="row" id="left">
         <div class="key small" data-key="esc">MENU</div>
         <div class="key small" data-key="enter">ENTER</div>
-        <div class="key small" data-key="tab">MAP</div>
         <div class="key small" data-key="y">YES</div>
       </div>
-      <div id="stick" aria-label="Move and turn">
-        <span class="arrow" style="left: 50%; top: 4px; transform: translateX(-50%)">▲</span>
-        <span class="arrow" style="left: 50%; bottom: 4px; transform: translateX(-50%)">▼</span>
-        <span class="arrow" style="left: 6px; top: 50%; transform: translateY(-50%)">◀</span>
-        <span class="arrow" style="right: 6px; top: 50%; transform: translateY(-50%)">▶</span>
-        <div id="knob"></div>
+      <div class="row" id="right">
+        <div class="key small" data-key="tab">MAP</div>
+        <div class="key small" id="leave" style="display: none">✕</div>
       </div>
-      <div id="buttons">
-        <div class="key" id="fire" data-key="fire">FIRE</div>
-        <div class="key" id="use" data-key="use">OPEN</div>
-        <div class="key" id="weapon" data-key="next">GUN</div>
-        <div class="key" id="strafe" data-key="strafe">SIDE</div>
+
+      <div class="stick" id="move" aria-label="Walk and strafe">
+        <span class="label">MOVE</span>
+        <span class="arrow" style="left: 50%; top: 3px; transform: translateX(-50%)">▲</span>
+        <span class="arrow" style="left: 50%; bottom: 3px; transform: translateX(-50%)">▼</span>
+        <span class="arrow" style="left: 5px; top: 50%; transform: translateY(-50%)">◀</span>
+        <span class="arrow" style="right: 5px; top: 50%; transform: translateY(-50%)">▶</span>
+        <div class="knob"></div>
       </div>
+      <div class="stick" id="look" aria-label="Turn">
+        <span class="label">LOOK</span>
+        <span class="arrow" style="left: 5px; top: 50%; transform: translateY(-50%)">↺</span>
+        <span class="arrow" style="right: 5px; top: 50%; transform: translateY(-50%)">↻</span>
+        <div class="knob"></div>
+      </div>
+      <div class="key" id="fire" data-key="fire">FIRE</div>
+      <div class="key" id="use" data-key="use">OPEN</div>
+      <div class="key" id="weapon" data-key="next">GUN</div>
     </div>
 
     <script>
@@ -84,15 +109,69 @@
         if (app) app.postMessage(message);
       }
 
-      // Keys as the browser reports them. SDL reads keyCode, so synthetic events carry it explicitly.
+      // ---------------------------------------------------------------------------------------------------------
+      // Layout: a sideways field, turned a quarter turn clockwise on an upright screen (the top of the game is
+      // then at the screen's right edge, so you turn the phone counterclockwise to play).
+      // ---------------------------------------------------------------------------------------------------------
+      var root = document.getElementById("root");
+      var screenBox = document.getElementById("screen");
+      var upright = false;
+      function insets() {
+        var s = getComputedStyle(document.getElementById("probe"));
+        return { top: parseFloat(s.paddingTop) || 0, right: parseFloat(s.paddingRight) || 0, bottom: parseFloat(s.paddingBottom) || 0, left: parseFloat(s.paddingLeft) || 0 };
+      }
+      function layout() {
+        var vw = window.innerWidth, vh = window.innerHeight;
+        upright = vh > vw;
+        var w = upright ? vh : vw, h = upright ? vw : vh;
+        var inset = insets();
+        root.style.width = w + "px";
+        root.style.height = h + "px";
+        root.style.transform = upright ? "translateX(" + vw + "px) rotate(90deg)" : "";
+        document.body.classList.toggle("upright", upright);
+        // Turned, the screen's top edge is the field's left and its bottom edge the field's right.
+        root.style.setProperty("--pl", (upright ? inset.top : inset.left) + "px");
+        root.style.setProperty("--pr", (upright ? inset.bottom : inset.right) + "px");
+        // The game keeps Doom's 4:3 picture, as big as fits, in the middle.
+        var gw = Math.min(w, (h * 4) / 3), gh = (gw * 3) / 4;
+        // Sticks fit beside the picture when there's room; on narrower phones they overlap its edges.
+        var side = (w - gw) / 2 - 20 - Math.max(upright ? inset.top : inset.left, upright ? inset.bottom : inset.right);
+        root.style.setProperty("--s", Math.round(Math.max(100, Math.min(170, h * 0.4, side))) + "px");
+        screenBox.style.width = gw + "px";
+        screenBox.style.height = gh + "px";
+        screenBox.style.left = (w - gw) / 2 + "px";
+        screenBox.style.top = (h - gh) / 2 + "px";
+      }
+      layout();
+      window.addEventListener("resize", layout);
+      window.addEventListener("orientationchange", function () { setTimeout(layout, 100); });
+
+      /** A point on the screen, in the field's own coordinates. */
+      function toField(x, y) {
+        return upright ? { x: y, y: window.innerWidth - x } : { x: x, y: y };
+      }
+      /** An element's centre and radius, in the field's coordinates. */
+      function centreOf(el) {
+        var r = el.getBoundingClientRect();
+        var c = toField(r.left + r.width / 2, r.top + r.height / 2);
+        c.r = Math.max(r.width, r.height) / 2;
+        return c;
+      }
+
+      // ---------------------------------------------------------------------------------------------------------
+      // Keys as the browser reports them. SDL reads keyCode, so synthetic events carry it explicitly. Strafing and
+      // running use Chocolate Doom's default keys (A, D and Shift; default.cfg).
+      // ---------------------------------------------------------------------------------------------------------
       var KEYS = {
         up: [38, "ArrowUp", "ArrowUp"],
         down: [40, "ArrowDown", "ArrowDown"],
         left: [37, "ArrowLeft", "ArrowLeft"],
         right: [39, "ArrowRight", "ArrowRight"],
+        strafeleft: [65, "KeyA", "a"],
+        straferight: [68, "KeyD", "d"],
+        run: [16, "ShiftLeft", "Shift"],
         fire: [17, "ControlLeft", "Control"],
         use: [32, "Space", " "],
-        strafe: [18, "AltLeft", "Alt"],
         esc: [27, "Escape", "Escape"],
         enter: [13, "Enter", "Enter"],
         tab: [9, "Tab", "Tab"],
@@ -117,82 +196,122 @@
         if (ctx && ctx.state !== "running") ctx.resume();
       }
 
-      // Buttons: held while a finger is on them. Each finger is tracked, so you can run and shoot at once.
-      Array.prototype.forEach.call(document.querySelectorAll("[data-key]"), function (el) {
+      /**
+       * Follows the fingers (or a mouse) on an element: start(pointer) when one lands, move(pointer) as it moves, and
+       * end(pointer) when it lifts. Each element tracks its own fingers, so you can move, look and shoot at once.
+       */
+      function track(el, handlers) {
         var fingers = {};
-        function update() {
-          var down = Object.keys(fingers).length > 0;
-          el.classList.toggle("down", down);
-          press(el.getAttribute("data-key"), down);
-        }
-        el.addEventListener("touchstart", function (e) {
+        el.addEventListener("pointerdown", function (e) {
           e.preventDefault();
-          for (var i = 0; i < e.changedTouches.length; i++) fingers[e.changedTouches[i].identifier] = true;
-          update();
+          if (el.setPointerCapture) try { el.setPointerCapture(e.pointerId); } catch (err) {}
+          fingers[e.pointerId] = true;
+          handlers.start(e, Object.keys(fingers).length);
+        });
+        el.addEventListener("pointermove", function (e) {
+          if (fingers[e.pointerId] && handlers.move) handlers.move(e);
         });
         function lift(e) {
-          e.preventDefault();
+          if (!fingers[e.pointerId]) return;
+          delete fingers[e.pointerId];
           wakeAudio();
-          for (var i = 0; i < e.changedTouches.length; i++) delete fingers[e.changedTouches[i].identifier];
-          update();
+          handlers.end(e, Object.keys(fingers).length);
         }
-        el.addEventListener("touchend", lift);
-        el.addEventListener("touchcancel", lift);
-        // A mouse, for trying it on a computer.
-        el.addEventListener("mousedown", function () { fingers.mouse = true; update(); });
-        el.addEventListener("mouseup", function () { delete fingers.mouse; wakeAudio(); update(); });
-        el.addEventListener("mouseleave", function () { delete fingers.mouse; update(); });
+        el.addEventListener("pointerup", lift);
+        el.addEventListener("pointercancel", lift);
+        el.addEventListener("lostpointercapture", lift);
+      }
+
+      // Buttons: held while a finger is on them.
+      Array.prototype.forEach.call(document.querySelectorAll("[data-key]"), function (el) {
+        var name = el.getAttribute("data-key");
+        track(el, {
+          start: function () { el.classList.add("down"); press(name, true); },
+          end: function (e, left) { if (left === 0) { el.classList.remove("down"); press(name, false); } },
+        });
       });
 
-      // The stick: push it up to walk, down to back up, sideways to turn. Diagonals do both.
-      (function () {
-        var stick = document.getElementById("stick");
-        var knob = document.getElementById("knob");
+      /**
+       * A stick: onChange(dx, dy) with the knob's offset from the centre, each -1 to 1 (right and down positive),
+       * while one finger drags it, and (0, 0) when it lets go.
+       */
+      function stick(el, onChange) {
+        var knob = el.querySelector(".knob");
         var finger = null;
-        function move(x, y) {
-          var r = stick.getBoundingClientRect();
-          var dx = (x - (r.left + r.width / 2)) / (r.width / 2);
-          var dy = (y - (r.top + r.height / 2)) / (r.height / 2);
+        function update(e) {
+          var c = centreOf(el);
+          var p = toField(e.clientX, e.clientY);
+          var dx = (p.x - c.x) / c.r, dy = (p.y - c.y) / c.r;
           var len = Math.sqrt(dx * dx + dy * dy);
           if (len > 1) { dx /= len; dy /= len; }
-          knob.style.transform = "translate(" + dx * r.width * 0.3 + "px," + dy * r.height * 0.3 + "px)";
-          press("up", dy < -0.35);
-          press("down", dy > 0.35);
-          press("left", dx < -0.4);
-          press("right", dx > 0.4);
+          knob.style.transform = "translate(" + dx * c.r * 0.6 + "px," + dy * c.r * 0.6 + "px)";
+          onChange(dx, dy);
         }
-        function release() {
-          finger = null;
-          knob.style.transform = "";
-          press("up", false); press("down", false); press("left", false); press("right", false);
-        }
-        function find(e) {
-          for (var i = 0; i < e.changedTouches.length; i++) if (e.changedTouches[i].identifier === finger) return e.changedTouches[i];
-          return null;
-        }
-        stick.addEventListener("touchstart", function (e) {
-          e.preventDefault();
-          if (finger !== null) return;
-          var t = e.changedTouches[0];
-          finger = t.identifier;
-          move(t.clientX, t.clientY);
+        track(el, {
+          start: function (e) { if (finger === null) { finger = e.pointerId; update(e); } },
+          move: function (e) { if (e.pointerId === finger) update(e); },
+          end: function (e) {
+            if (e.pointerId !== finger) return;
+            finger = null;
+            knob.style.transform = "";
+            onChange(0, 0);
+          },
         });
-        stick.addEventListener("touchmove", function (e) {
-          e.preventDefault();
-          var t = find(e);
-          if (t) move(t.clientX, t.clientY);
+      }
+
+      // Left stick: up walks, down backs up, sideways strafes. All the way out runs.
+      stick(document.getElementById("move"), function (dx, dy) {
+        press("up", dy < -0.3);
+        press("down", dy > 0.3);
+        press("strafeleft", dx < -0.35);
+        press("straferight", dx > 0.35);
+        press("run", dx * dx + dy * dy > 0.85 * 0.85);
+      });
+
+      // Turning, from the right stick or a drag on FIRE: -1 (full left) to 1 (full right).
+      var lookTurn = 0, fireTurn = 0;
+      stick(document.getElementById("look"), function (dx) { lookTurn = dx; });
+      (function () {
+        var fire = document.getElementById("fire");
+        var from = null, finger = null;
+        track(fire, {
+          start: function (e) { if (finger === null) { finger = e.pointerId; from = toField(e.clientX, e.clientY).x; } },
+          move: function (e) {
+            if (e.pointerId !== finger) return;
+            var dx = (toField(e.clientX, e.clientY).x - from) / (centreOf(fire).r * 1.6);
+            fireTurn = Math.max(-1, Math.min(1, dx));
+          },
+          end: function (e) { if (e.pointerId === finger) { finger = null; fireTurn = 0; } },
         });
-        function end(e) {
-          e.preventDefault();
-          wakeAudio();
-          if (find(e)) release();
-        }
-        stick.addEventListener("touchend", end);
-        stick.addEventListener("touchcancel", end);
-        var mouse = false;
-        stick.addEventListener("mousedown", function (e) { mouse = true; move(e.clientX, e.clientY); });
-        window.addEventListener("mousemove", function (e) { if (mouse) move(e.clientX, e.clientY); });
-        window.addEventListener("mouseup", function () { if (mouse) { mouse = false; release(); } });
+      })();
+
+      // Doom's keys are on or off, so a partly pushed stick taps the turn key for a share of the game's 35 tics a
+      // second. Short taps also keep Doom on its slow turn; held all the way, it speeds up to its normal turn.
+      (function () {
+        var DEAD = 0.12, FULL = 0.85, owed = 0;
+        setInterval(function () {
+          var turn = lookTurn !== 0 ? lookTurn : fireTurn;
+          var amount = Math.abs(turn);
+          if (amount < DEAD) {
+            owed = 0;
+            press("left", false);
+            press("right", false);
+            return;
+          }
+          owed += amount >= FULL ? 1 : (amount - DEAD) / (FULL - DEAD);
+          var on = owed >= 1;
+          if (on) owed -= 1;
+          press(turn < 0 ? "right" : "left", false);
+          press(turn < 0 ? "left" : "right", on);
+        }, 1000 / 35);
+      })();
+
+      // Leaving the arcade, in the app.
+      (function () {
+        var leave = document.getElementById("leave");
+        if (!app) return;
+        leave.style.display = "flex";
+        leave.addEventListener("pointerup", function (e) { e.preventDefault(); tell("quit"); });
       })();
 
       // Nothing should scroll or zoom.
@@ -214,8 +333,7 @@
         wakeAudio();
         tell("started");
       }
-      playButton.addEventListener("touchend", start);
-      playButton.addEventListener("click", start);
+      playButton.addEventListener("pointerup", start);
 
       var Module = {
         noInitialRun: true,
